@@ -136,6 +136,7 @@ class Provider {
      * @param {Array<String>} [options.dynReg.redirectUris] - Additional redirect URIs. (Ex: ['https://tool.example.com/launch'])
      * @param {Object} [options.dynReg.customParameters] - Custom parameters object. (Ex: { key: 'value' })
      * @param {Boolean} [options.dynReg.autoActivate = false] - Platform auto activation flag. If true, every Platform registered dynamically is immediately activated. Defaults to false.
+     * @param {Boolean} [options.dynReg.useDeepLinking = true] - Deep Linking usage flag. If true, sets up deep linking in the platform. Defaults to true.
      */
   setup (encryptionkey, database, options) {
     if (this.#setup) throw new Error('PROVIDER_ALREADY_SETUP')
@@ -143,8 +144,7 @@ class Provider {
     if (!encryptionkey) throw new Error('MISSING_ENCRYPTION_KEY')
     if (!database) throw new Error('MISSING_DATABASE_CONFIGURATION')
     if (options && options.dynReg && (!options.dynReg.url || !options.dynReg.name)) throw new Error('MISSING_DYNREG_CONFIGURATION')
-    if (options && options.prefix) this.#prefix = options.prefix;
-    
+
     /**
      * @description Database object.
      */
@@ -160,7 +160,8 @@ class Provider {
     if (options && options.devMode === true) this.#devMode = true
     if (options && options.ltiaas === true) this.#ltiaas = true
     if (options && options.tokenMaxAge !== undefined) this.#tokenMaxAge = options.tokenMaxAge
-
+    if (options && options.prefix) this.#prefix = options.prefix;
+    provMainDebug('Prefix: ' + this.#prefix);
     // Cookie options
     if (options && options.cookies) {
       if (options.cookies.secure === true) this.#cookieOptions.secure = true
@@ -208,7 +209,7 @@ class Provider {
 
     // Registers main athentication and routing middleware
     const sessionValidator = async (req, res, next) => {
-      provMainDebug('Receiving request at path: ' + req.baseUrl + req.path)
+      provMainDebug('Receiving request at baseUrl =' + req.baseUrl +', path ='+ req.path)
       // Ckeck if request is attempting to initiate oidc login flow or access reserved routes
       if (req.path === this.#loginRoute || req.path === this.#keysetRoute || req.path === this.#dynRegRoute) return next()
 
@@ -353,7 +354,7 @@ class Provider {
             }
             query.append('ltik', newLtik)
             const urlSearchParams = query.toString()
-            provMainDebug('Redirecting to endpoint with ltik '+this.#prefix + req.baseUrl + req.path + "?" + urlSearchParams)
+            provMainDebug('Redirecting to endpoint with ltik (prefix ='+this.#prefix+' ) '+this.#prefix + req.baseUrl + req.path + "?" + urlSearchParams)
             return res.redirect(
               this.#prefix + req.baseUrl + req.path + "?" + urlSearchParams
             );
@@ -390,6 +391,7 @@ class Provider {
         }
 
         provMainDebug('Ltik found')
+        provMainDebug(ltik);
         let validLtik
         try {
           validLtik = jwt.verify(ltik, this.#ENCRYPTIONKEY)
@@ -528,10 +530,16 @@ class Provider {
           const query = await Request.ltiAdvantageLogin(params, platform, state)
           provMainDebug('Login request: ')
           provMainDebug(query)
-          res.redirect(url.format({
+
+          provMainDebug('Login request: ')
+          provMainDebug(query);
+          const redirectUrl = url.format({
             pathname: await platform.platformAuthEndpoint(),
             query
-          }))
+          });
+          provMainDebug(redirectUrl);
+          res.redirect(redirectUrl)
+          
         } else {
           provMainDebug('Unregistered platform attempting connection: ' + iss + ', clientId: ' + clientId)
           return this.#unregisteredPlatformCallback(req, res)
@@ -553,13 +561,10 @@ class Provider {
 
     // Main app
     this.app.all(this.#appRoute, async (req, res, next) => {
-      provMainDebug("Handling appRoute "+this.#appRoute);
       if (res.locals.context && res.locals.context.messageType === 'LtiDeepLinkingRequest') return this.#deepLinkingCallback(res.locals.token, req, res, next)
-      provMainDebug("Calling connectCallback ");
-      
       return this.#connectCallback(res.locals.token, req, res, next)
     })
-    provMainDebug("this.#appRoute = "+this.#appRoute);
+
     this.#setup = true
     return this
   }
